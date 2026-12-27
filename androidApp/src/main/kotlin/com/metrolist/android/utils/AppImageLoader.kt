@@ -10,13 +10,16 @@ package com.metrolist.android.utils
 import android.content.Context
 import coil3.ImageLoader
 import coil3.annotation.ExperimentalCoilApi
+import coil3.bitmapFactoryMaxParallelism
 import coil3.intercept.Interceptor
 import coil3.memory.MemoryCache
+import coil3.memoryCacheMaxSizePercentWhileInBackground
 import coil3.network.DeDupeConcurrentRequestStrategy
 import coil3.network.okhttp.OkHttpNetworkFetcherFactory
 import coil3.request.CachePolicy
 import coil3.request.ImageResult
 import coil3.request.SuccessResult
+import com.metrolist.android.App
 import com.metrolist.android.playback.DownloadedArtwork
 import com.metrolist.shared.network.ArtworkResponseSizeLimitInterceptor
 import com.metrolist.shared.network.PublicArtworkDns
@@ -26,17 +29,22 @@ import com.metrolist.shared.storage.ResizableImageDiskCache
 import com.metrolist.shared.utils.ArtworkSizingInterceptor
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
+import okhttp3.Dispatcher
 import okio.Path.Companion.toPath
 import java.util.concurrent.TimeUnit
 
 fun createAppImageLoader(context: Context): ImageLoader {
     val appContext = context.applicationContext
     val maxImageCacheSize = Settings.shared.maxImageCacheSize
-    val memoryCacheRatio = 0.25
+    val constrained = (appContext as? App)?.isMemoryConstrained == true
+    val memoryCacheRatio = if (constrained) 0.15 else 0.25
     val okHttpClient =
         sharedOkHttpClient
             .newBuilder()
-            .connectTimeout(10, TimeUnit.SECONDS)
+            .apply {
+                // Keep thumbnail bursts out of the playback client's request queue.
+                if (constrained) dispatcher(Dispatcher().apply { maxRequests = 3 })
+            }.connectTimeout(10, TimeUnit.SECONDS)
             .readTimeout(30, TimeUnit.SECONDS)
             .retryOnConnectionFailure(true)
             .dns(PublicArtworkDns)
@@ -47,7 +55,12 @@ fun createAppImageLoader(context: Context): ImageLoader {
     imageLoader =
         ImageLoader
             .Builder(appContext)
-            .components {
+            .apply {
+                if (constrained) {
+                    bitmapFactoryMaxParallelism(2)
+                    memoryCacheMaxSizePercentWhileInBackground(0.25)
+                }
+            }.components {
                 add(DownloadedArtworkFallbackInterceptor(appContext))
                 add(ArtworkSizingInterceptor { imageLoader })
                 add(

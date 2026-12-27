@@ -5,6 +5,7 @@
 
 package com.metrolist.android
 
+import android.app.ActivityManager
 import android.app.Application
 import android.app.UiModeManager
 import android.app.WallpaperManager
@@ -128,6 +129,14 @@ class App :
         private set
     internal var restoringBackup = false
         private set
+
+    internal val isMemoryConstrained by lazy {
+        val manager = getSystemService(ActivityManager::class.java) ?: return@lazy false
+        // Some 2 GiB devices run the standard Android configuration.
+        manager.isLowRamDevice ||
+            manager.memoryClass <= 128 ||
+            ActivityManager.MemoryInfo().also(manager::getMemoryInfo).totalMem in 1L..(2L * 1024 * 1024 * 1024)
+    }
 
     val playbackNetworkMonitor by lazy { GlobalPlaybackNetworkMonitor(this) }
 
