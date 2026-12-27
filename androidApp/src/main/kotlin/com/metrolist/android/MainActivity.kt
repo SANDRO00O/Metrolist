@@ -162,6 +162,7 @@ class MainActivity : ComponentActivity() {
                 val keep = startupPresentation.keepSplash(now, app.startup.isReady, recovery.isRecovering, app.restoringBackup)
                 if (!keep && !splashReleased) {
                     splashReleased = true
+                    app.onSplashReleased()
                     endStartupTrace()
                     Log.i(
                         "MetrolistStartup",

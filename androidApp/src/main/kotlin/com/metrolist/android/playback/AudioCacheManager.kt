@@ -23,6 +23,7 @@ import coil3.decode.BlackholeDecoder
 import coil3.imageLoader
 import coil3.request.CachePolicy
 import coil3.request.ImageRequest
+import com.metrolist.android.App
 import com.metrolist.innertubex.extraction.AudioQuality
 import com.metrolist.shared.db.MusicDatabase
 import com.metrolist.shared.db.entities.CachedAudioEntity
@@ -295,6 +296,7 @@ class AudioCacheManager(
     private val database: MusicDatabase,
     private val client: OkHttpClient = sharedOkHttpClient,
 ) {
+    private val constrained = (context.applicationContext as? App)?.isMemoryConstrained == true
     private val downloadedArtwork = DownloadedArtwork(context)
     private val activeDownloads = mutableSetOf<String>()
     private val temporaryAudioIds = AtomicLong(0L)
@@ -842,11 +844,21 @@ class AudioCacheManager(
     suspend fun repairDownloadedArtwork() =
         withContext(Dispatchers.IO) {
             try {
-                database.dao().cachedAudioByLastAccessed(KIND_DOWNLOAD).forEach { candidate ->
-                    storageLock.song(candidate.songId) {
-                        val entry = database.dao().cachedAudio(candidate.songId)
-                        if (entry?.kind == KIND_DOWNLOAD) downloadedArtwork.retain(entry.thumbnailUrl)
+                val dao = database.dao()
+                var afterId = ""
+                while (true) {
+                    val page = dao.cachedArtworkPage(KIND_DOWNLOAD, afterId, ARTWORK_PAGE_SIZE)
+                    for (candidate in page) {
+                        currentCoroutineContext().ensureActive()
+                        if (downloadedArtwork.hasStableFile(candidate.thumbnailUrl)) continue
+                        // A download can change or disappear between the page read and acquiring the lock.
+                        storageLock.song(candidate.songId) {
+                            val entry = dao.cachedAudio(candidate.songId)
+                            if (entry?.kind == KIND_DOWNLOAD) downloadedArtwork.retain(entry.thumbnailUrl)
+                        }
                     }
+                    if (page.size < ARTWORK_PAGE_SIZE) break
+                    afterId = page.last().songId
                 }
             } catch (e: SQLiteFullException) {
                 Timber.tag(TAG).w(e, "Downloaded artwork repair deferred because storage is full")
@@ -1548,7 +1560,7 @@ class AudioCacheManager(
 
         coroutineScope {
             val nextStart = AtomicLong(0L)
-            List(PARALLEL_RANGE_DOWNLOADS) {
+            List(if (constrained) 2 else PARALLEL_RANGE_DOWNLOADS) {
                 async(Dispatchers.IO) {
                     while (true) {
                         val start = nextStart.getAndAdd(chunkSize)
@@ -2040,6 +2052,7 @@ class AudioCacheManager(
         private const val DOWNLOAD_BUFFER_BYTES = 64 * 1024
         private const val MIN_RANGE_CHUNK_BYTES = 1024 * 1024L
         private const val PARALLEL_RANGE_DOWNLOADS = 4
+        private const val ARTWORK_PAGE_SIZE = 128
         private const val MAX_RANGE_ATTEMPTS = 3
         private const val PROGRESS_STEP_BYTES = 256 * 1024L
         private const val MIN_AUDIO_BYTES = 1024L

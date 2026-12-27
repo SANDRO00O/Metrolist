@@ -94,11 +94,13 @@ import com.metrolist.shared.youtube.playback.PlaybackEventLog
 import com.metrolist.shared.youtube.playback.PlaybackNetworkStateStore
 import com.metrolist.shared.youtube.strategy.ClientHealthTracker
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Deferred
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.async
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.map
@@ -123,6 +125,19 @@ class App :
     Application(),
     SingletonImageLoader.Factory {
     internal val startup = AppStartup()
+    private val firstWindowReady = CompletableDeferred<Unit>()
+
+    internal fun onSplashReleased() {
+        firstWindowReady.complete(Unit)
+    }
+
+    private suspend fun awaitStartupForMaintenance() {
+        if (!isMemoryConstrained) return
+        startup.await()
+        // Service and widget starts may never create an activity.
+        withTimeoutOrNull(5_000L) { firstWindowReady.await() }
+    }
+
     internal lateinit var recovery: StartupRecovery
         private set
     internal var infrastructureReady = false
@@ -534,7 +549,10 @@ class App :
         get<CoroutineScope>().launch(Dispatchers.IO) {
             SongLikeState.recoverDatabaseLikes(get<MusicDatabase>())
         }
-        get<CoroutineScope>().launch(Dispatchers.IO) { SentryManager.reportPlaybackClientStats() }
+        get<CoroutineScope>().launch(Dispatchers.IO) {
+            awaitStartupForMaintenance()
+            SentryManager.reportPlaybackClientStats()
+        }
         get<CoroutineScope>().launch {
             MusicRecognitionService.status.collect {
                 try {
@@ -560,7 +578,11 @@ class App :
                 .map { it.connected }
                 .distinctUntilChanged()
                 .collectLatest { connected ->
-                    if (connected) get<AudioCacheManager>().repairDownloadedArtwork()
+                    if (!connected) return@collectLatest
+                    awaitStartupForMaintenance()
+                    // Let playback reconnect first. A lost connection cancels this repair.
+                    if (isMemoryConstrained) delay(1_500L)
+                    get<AudioCacheManager>().repairDownloadedArtwork()
                 }
         }
         get<CoroutineScope>().launch {
@@ -582,6 +604,7 @@ class App :
             }
         }
         get<CoroutineScope>().launch {
+            awaitStartupForMaintenance()
             val now = System.currentTimeMillis()
             if (Settings.shared.autoDownloadPlaylistAdditions && PlaybackNetworkStateStore.current.connected &&
                 startupMaintenanceDue(Settings.shared.androidLastTrackedPlaylistSync, now, TRACKED_PLAYLIST_SYNC_INTERVAL_MS)
