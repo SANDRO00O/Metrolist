@@ -51,7 +51,6 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.MutableState
 import androidx.compose.runtime.State
-import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
@@ -102,6 +101,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.compose.LocalLifecycleOwner
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.compose.currentStateAsState
 import androidx.media3.common.util.UnstableApi
 import coil3.imageLoader
@@ -196,24 +196,24 @@ fun MiniPlayer(
 ) {
     val playerConnection = LocalPlayerConnection.current ?: return
 
-    val currentSong by playerConnection.currentSong.collectAsState(initial = null)
-    val isPlaying by playerConnection.isPlaying.collectAsState(initial = false)
-    val volume by playerConnection.volume.collectAsState(initial = 1f)
+    val currentSong by playerConnection.currentSong.collectAsStateWithLifecycle()
+    val isPlaying by playerConnection.isPlaying.collectAsStateWithLifecycle()
+    val volume by playerConnection.volume.collectAsStateWithLifecycle()
     val listenTogetherManager = LocalListenTogetherManager.current
-    val listenTogetherRole by listenTogetherManager?.role?.collectAsState()
+    val listenTogetherRole by listenTogetherManager?.role?.collectAsStateWithLifecycle()
         ?: remember { mutableStateOf(ListenTogetherRoomRole.NONE) }
-    val isInListenTogetherRoom by listenTogetherManager?.isInRoom?.collectAsState()
+    val isInListenTogetherRoom by listenTogetherManager?.isInRoom?.collectAsStateWithLifecycle()
         ?: remember { mutableStateOf(false) }
     val isListenTogetherGuest = isInListenTogetherRoom && listenTogetherRole == ListenTogetherRoomRole.GUEST
     val isMuted = volume <= 0.01f
-    val isPlaybackLoading by playerConnection.isPlaybackLoading.collectAsState(initial = false)
-    val playbackResource by playerConnection.currentPlaybackResource.collectAsState(initial = null)
+    val isPlaybackLoading by playerConnection.isPlaybackLoading.collectAsStateWithLifecycle()
+    val playbackResource by playerConnection.currentPlaybackResource.collectAsStateWithLifecycle()
     val isLive = currentSong?.isLive == true || playbackResource?.isLive == true
     val lifecycleState by LocalLifecycleOwner.current.lifecycle.currentStateAsState()
     val isSheetExpanded by remember(bottomSheetState) {
         derivedStateOf { bottomSheetState?.isExpanded == true }
     }
-    val miniPlayerActive = !isSheetExpanded && lifecycleState == Lifecycle.State.RESUMED
+    val miniPlayerActive = isVisible && !isSheetExpanded && lifecycleState == Lifecycle.State.RESUMED
     val isExpressiveMiniPlayer = Settings.shared.miniPlayerType == MiniPlayerType.EXPRESSIVE && !useDesktopLayout
     val isModern = Settings.shared.miniPlayerType == MiniPlayerType.MODERN && !useDesktopLayout
     val expressiveProgressEnabled = isExpressiveMiniPlayer && Settings.shared.showExpressiveMiniPlayerProgress
@@ -225,7 +225,7 @@ fun MiniPlayer(
         } else {
             progressWidthPx
         }
-    val duration by playerConnection.duration.collectAsState(initial = 0L)
+    val duration by playerConnection.duration.collectAsStateWithLifecycle()
     val playbackSpeed by playerConnection.playbackSpeedFlow.collectPlaybackDisplayState(progressActive) { it }
     val isCasting by playerConnection.castState.collectPlaybackDisplayState(progressActive) { it.isConnected }
     val interpolationSpeed = if (isCasting) 1f else playbackSpeed
@@ -283,15 +283,22 @@ fun MiniPlayer(
         playerConnection.bufferedProgress.collectPlaybackDisplayState(progressActive && !isModern && !isExpressiveMiniPlayer) {
             if (isLive) 1f else progressAtPixel(it, progressLengthPx)
         }
-    val canSwipeNext by playerConnection.canSkipNext.collectAsState()
-    val canSkipNext by playerConnection.canPressNext.collectAsState()
-    val canSkipPrevious by playerConnection.canSkipPrevious.collectAsState(initial = false)
-    val crossfadeState = if (miniPlayerActive) playerConnection.crossfadeState.collectAsState() else remember { mutableStateOf(null) }
-    val isVideoModeActive by playerConnection.isVideoModeActive.collectAsState()
-    val isVideoViewerVisible by playerConnection.isVideoViewerVisible.collectAsState()
+    val canSwipeNext by playerConnection.canSkipNext.collectAsStateWithLifecycle()
+    val canSkipNext by playerConnection.canPressNext.collectAsStateWithLifecycle()
+    val canSkipPrevious by playerConnection.canSkipPrevious.collectAsStateWithLifecycle()
+    val crossfadeState =
+        if (miniPlayerActive) {
+            playerConnection.crossfadeState.collectAsStateWithLifecycle()
+        } else {
+            remember {
+                mutableStateOf(null)
+            }
+        }
+    val isVideoModeActive by playerConnection.isVideoModeActive.collectAsStateWithLifecycle()
+    val isVideoViewerVisible by playerConnection.isVideoViewerVisible.collectAsStateWithLifecycle()
 
     if (currentSong == null) return
-    val metadataRevision by SongMetadataState.revision.collectAsState()
+    val metadataRevision by SongMetadataState.revision.collectAsStateWithLifecycle()
     val song = remember(currentSong, metadataRevision) { SongMetadataState.apply(currentSong!!) }
     val nextArtworkUrl by remember(crossfadeState, song.id) {
         derivedStateOf {
@@ -529,7 +536,7 @@ fun MiniPlayer(
                     hasVideo = playbackResource?.hasVideo == true,
                     presentationAllowed =
                         Settings.shared.playVideosInMiniPlayer &&
-                            miniPlayerActive && isVisible,
+                            miniPlayerActive,
                 ),
             focusRequester = cardFocusRequester,
         )
