@@ -255,6 +255,7 @@ class HomeViewModel(
     private val database: MusicDatabase,
     private val scope: CoroutineScope,
     var likedSongsName: String,
+    private val deferSecondaryLoads: Boolean = false,
 ) {
     val shelfCache = HomeShelfCache()
 
@@ -731,6 +732,13 @@ class HomeViewModel(
         }
     }
 
+    // Constrained devices read secondary shelves in order, after publishing the first page.
+    private fun <T> CoroutineScope.secondaryHomeLoad(block: suspend () -> T): suspend () -> T {
+        if (deferSecondaryLoads) return block
+        val result = async { block() }
+        return { result.await() }
+    }
+
     private fun loadHomeData(
         params: String? = null,
         browseId: String = "FEmusic_home",
@@ -789,8 +797,8 @@ class HomeViewModel(
                                         GlobalYouTubeRepository.instance.getHomePageData(params, browseId)
                                     }
                             }
-                        val authenticatedSpeedDialSectionsDeferred =
-                            async {
+                        val loadAuthenticatedSpeedDialSections =
+                            secondaryHomeLoad {
                                 if (isFiltered) {
                                     Result.success(emptyList<HomeSection>())
                                 } else {
@@ -798,8 +806,8 @@ class HomeViewModel(
                                 }
                             }
                         val signedIn = AuthManager().isLoggedIn
-                        val exploreSectionsDeferred =
-                            async {
+                        val loadExploreSections =
+                            secondaryHomeLoad {
                                 homeRequestResult("explore") {
                                     if (!isFiltered && !signedIn) {
                                         GlobalYouTubeRepository.instance
@@ -810,12 +818,12 @@ class HomeViewModel(
                                     }
                                 }
                             }
-                        val quickPicksDeferred = async { if (isFiltered) emptyList() else database.dao().quickPicks().first() }
-                        val forgottenFavoritesDeferred =
-                            async { if (isFiltered) emptyList() else database.dao().forgottenFavorites().first() }
+                        val loadQuickPicks = secondaryHomeLoad { if (isFiltered) emptyList() else database.dao().quickPicks().first() }
+                        val loadForgottenFavorites =
+                            secondaryHomeLoad { if (isFiltered) emptyList() else database.dao().forgottenFavorites().first() }
                         val userPlaylistsDeferred = async { fetchUserPlaylists() }
-                        val keepListeningDeferred =
-                            async {
+                        val loadKeepListening =
+                            secondaryHomeLoad {
                                 if (isFiltered) {
                                     emptyList()
                                 } else {
@@ -907,7 +915,7 @@ class HomeViewModel(
                             HOME_LOG_TAG,
                             "primary home content published elapsedMs=${loadStartedAt.elapsedNow().inWholeMilliseconds}",
                         )
-                        val exploreSections = exploreSectionsDeferred.await().getOrDefault(emptyList())
+                        val exploreSections = loadExploreSections().getOrDefault(emptyList())
                         val youtubeMusicEditorialPlaylists =
                             (
                                 findSectionsByBrowseId(exploreSections, "FEmusic_community")
@@ -917,9 +925,9 @@ class HomeViewModel(
                                             .flatMap { it.items.filterIsInstance<PlaylistItem>() }
                                     }
                             ).distinctBy { it.id }
-                        val localQuickPicks = quickPicksDeferred.await().map { it.toSongItem() }
-                        val localForgottenFavorites = forgottenFavoritesDeferred.await().map { it.toSongItem() }
-                        val localKeepListening = keepListeningDeferred.await().map { it.toSongItem() }
+                        val localQuickPicks = loadQuickPicks().map { it.toSongItem() }
+                        val localForgottenFavorites = loadForgottenFavorites().map { it.toSongItem() }
+                        val localKeepListening = loadKeepListening().map { it.toSongItem() }
                         if (!isCurrentHomeLibraryRevision(userPlaylistsSnapshot.revision, librarySnapshotRevision)) {
                             userPlaylistsSnapshot = fetchUserPlaylists()
                             userPlaylists = userPlaylistsSnapshot.playlists
@@ -928,7 +936,7 @@ class HomeViewModel(
                         val localSpeedDial = latestSpeedDialPins
 
                         val rawSpeedDialSections =
-                            authenticatedSpeedDialSectionsDeferred.await().getOrDefault(emptyList()).ifEmpty { rawHomeSections }
+                            loadAuthenticatedSpeedDialSections().getOrDefault(emptyList()).ifEmpty { rawHomeSections }
                         val localSongMetadata =
                             loadLocalSongMetadata(
                                 sections = rawHomeSections + exploreSections + rawSpeedDialSections,
