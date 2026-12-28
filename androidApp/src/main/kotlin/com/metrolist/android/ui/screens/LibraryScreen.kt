@@ -47,7 +47,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.State
-import androidx.compose.runtime.collectAsState
+import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableLongStateOf
@@ -198,7 +198,8 @@ fun LibraryScreen(
 
     val playerConnection = LocalPlayerConnection.current
     val isGuestPlaybackLocked by AndroidListenTogetherManager.isGuestPlaybackLockedFlow.collectAsStateWithLifecycle()
-    val currentSong by playerConnection?.currentSong?.collectAsStateWithLifecycle() ?: remember { mutableStateOf(null) }
+    val currentSong = playerConnection?.currentSong?.collectAsStateWithLifecycle() ?: remember { mutableStateOf(null) }
+    val currentSongId by remember(currentSong) { derivedStateOf { currentSong.value?.id } }
     val isPlaying by playerConnection?.isPlaying?.collectAsStateWithLifecycle() ?: remember { mutableStateOf(false) }
     val rootActive = LocalRootContentActive.current
     val currentRootActive by rememberUpdatedState(rootActive)
@@ -554,7 +555,7 @@ fun LibraryScreen(
                         )
                     },
                     onPlaySongs = { songs, index -> playerConnection?.playQueue(songs, index) },
-                    currentSongId = currentSong?.id,
+                    currentSongId = currentSongId,
                     isPlaying = isPlaying,
                     onAutoPlaylistClick = {
                         if (it == "uploaded") UploadNotificationState.markSeen()
@@ -665,7 +666,7 @@ fun LibraryScreen(
             }
 
             item is AlbumItem -> {
-                val isFavorite by remember(item.id) { AlbumLikeState.albumLiked(item.id) }.collectAsState(false)
+                val isFavorite by remember(item.id) { AlbumLikeState.albumLiked(item.id) }.collectAsStateWithLifecycle(false)
                 AlbumMenu(
                     album = item,
                     isFavorite = isFavorite,

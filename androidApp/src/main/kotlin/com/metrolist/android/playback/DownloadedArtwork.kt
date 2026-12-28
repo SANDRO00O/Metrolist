@@ -24,6 +24,8 @@ internal class DownloadedArtwork(
 ) {
     private val directory = File(context.filesDir, "downloaded-artwork")
 
+    fun hasStableFile(url: String): Boolean = keyedFile(retainedArtworkUrl(url)).length() > 0L
+
     fun file(url: String): File {
         val stable = keyedFile(retainedArtworkUrl(url))
         retainedArtworkUrlCandidates(url).forEach { candidate ->

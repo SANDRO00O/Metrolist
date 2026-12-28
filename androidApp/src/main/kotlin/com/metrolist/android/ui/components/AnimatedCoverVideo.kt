@@ -51,6 +51,7 @@ import androidx.media3.exoplayer.source.DefaultMediaSourceFactory
 import androidx.media3.exoplayer.source.MediaSource
 import androidx.media3.exoplayer.trackselection.DefaultTrackSelector
 import androidx.media3.ui.AspectRatioFrameLayout
+import com.metrolist.android.App
 import com.metrolist.android.playback.buildVideoDataSourceFactory
 import com.metrolist.android.playback.buildVideoMediaSource
 import com.metrolist.android.playback.createArtworkVideoLoadControl
@@ -511,7 +512,7 @@ private class ArtworkVideoSession {
                         .Builder(context)
                         .setLooper(handler.looper)
                         .setTrackSelector(selector)
-                        .setLoadControl(createArtworkVideoLoadControl())
+                        .setLoadControl(createArtworkVideoLoadControl(App.instance.isMemoryConstrained))
                         .setMediaSourceFactory(factory)
                         .build()
                 player = videoPlayer

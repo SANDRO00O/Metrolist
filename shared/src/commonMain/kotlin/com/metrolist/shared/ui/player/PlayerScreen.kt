@@ -288,7 +288,6 @@ import kotlinx.coroutines.Job
 import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.StateFlow
-import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.first
@@ -1134,9 +1133,12 @@ fun PlayerScreen(
         if (!allowArtworkExpansion && uiState.isFullscreen) viewModel.setFullscreen(false)
     }
     val currentSongs = remember(viewModel) { viewModel.uiState.map { it.currentSong }.distinctUntilChanged() }
-    val artworkPrefetchUrls by remember(viewModel) {
-        viewModel.uiState.map { it.adjacentArtworkUrls() }.distinctUntilChanged()
-    }.collectAsState(viewModel.uiState.value.adjacentArtworkUrls())
+    val artworkPrefetchUrls =
+        if (playerContentState.isPositionActive) {
+            viewModel.uiState.collectWhilePlayerActive(true) { it.adjacentArtworkUrls() }.value
+        } else {
+            emptyList()
+        }
     val trackPresentation = rememberPlayerTrackPresentation(currentSongs, artworkRequestSize, artworkPrefetchUrls, isScreenVisible)
     val currentSong = trackPresentation.song
     val currentArtworkUrl = uiState.currentSong?.displayThumbnail
@@ -1451,15 +1453,12 @@ fun PlayerScreen(
     val nextSong = queueItems.getOrNull(currentQueueIndex + 1)
     LaunchedEffect(currentSong?.id, nextSong?.id, shouldFetchLyrics) {
         if (shouldFetchLyrics && nextSong != null) {
-            viewModel.currentPosition
-                .map { it >= 30_000L }
-                .distinctUntilChanged()
-                .collectLatest { shouldPrefetch ->
-                    if (shouldPrefetch) {
-                        delay(1_000L.milliseconds)
-                        viewModel.prefetchLyrics(nextSong)
-                    }
-                }
+            // Stop observing the playback clock after prefetching this queue neighbor.
+            do {
+                viewModel.currentPosition.first { it >= 30_000L }
+                delay(1_000L.milliseconds)
+            } while (viewModel.currentPosition.value < 30_000L)
+            viewModel.prefetchLyrics(nextSong)
         }
     }
 
@@ -1657,7 +1656,7 @@ fun PlayerScreen(
                     !showVideoSurface &&
                     !uiState.isLyricsVisible &&
                     !(useLandscapeLayout && (useTabletLayout || landscapeQueueVisible))
-            val showsAdjacentBackground = swipesFullscreenBackground && artworkSwipeEnabled && isScreenVisible
+            val showsAdjacentBackground = swipesFullscreenBackground && artworkSwipeEnabled && playerContentState.isPositionActive
             val preparedAdjacentArtwork =
                 rememberPreparedAdjacentArtwork(
                     urls = artworkPrefetchUrls,
@@ -1672,7 +1671,13 @@ fun PlayerScreen(
                 showsAdjacentBackground &&
                     (playerBackground == PlayerBackgroundStyle.GRADIENT || playerBackground == PlayerBackgroundStyle.ANIMATED_GRADIENT)
             LaunchedEffect(showsAdjacentGradient, adjacentQueueItems.map { it.id to it.thumbnail }) {
-                if (!showsAdjacentGradient) return@LaunchedEffect
+                if (!showsAdjacentGradient) {
+                    adjacentGradientColors.clear()
+                    return@LaunchedEffect
+                }
+                // A settling swipe can still show an outgoing cover after the queue advances.
+                val heldUrls = listOfNotNull(fullscreenSwipeState.leftUrl, fullscreenSwipeState.rightUrl)
+                adjacentGradientColors.keys.retainAll((artworkPrefetchUrls + heldUrls).toSet())
                 adjacentQueueItems.forEach { item ->
                     val url = item.thumbnail?.takeIf(String::isNotBlank) ?: return@forEach
                     if (url in adjacentGradientColors) return@forEach
@@ -1868,7 +1873,7 @@ fun PlayerScreen(
             CompositionLocalProvider(
                 LocalPlayerTrackArtwork provides trackPresentation.artwork,
                 LocalPlayerControlBlendMode provides BlendMode.SrcOver.takeIf { staticFullscreenArtwork },
-                LocalPlayerArtworkPrefetchUrls provides if (isScreenVisible) artworkPrefetchUrls else emptyList(),
+                LocalPlayerArtworkPrefetchUrls provides artworkPrefetchUrls,
                 LocalPlayerContentActive provides contentActive,
                 LocalPlayerPositionActive provides (playerContentState.isPositionActive && !queueCoversPlayer),
                 LocalPlayerBackgroundAnimating provides (contentActive && isPlaying),

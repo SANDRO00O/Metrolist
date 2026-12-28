@@ -106,6 +106,21 @@ Measure cold browsing without playback, pause with the task retained, pause then
 
 Capture a Perfetto system trace with CPU scheduling, CPU frequency, process stats, power and Android view tracing, or the device's System Tracing app. Compare thread CPU time, wakeups, network traffic and wake-lock duration over the same interval. Paused crossfades must have no 16 ms gain updates, paused or finished video must have no 50 ms clock loop, and paused room/device sessions must have no periodic playback sampling. Disconnect the network during playback, pause, wait, then reconnect. Recovery must stay idle offline and restore the paused stream on the connection event. Paused or detached animated artwork must have no watchdog ticks. Repeat while playing to verify audio continuity, buffering recovery, offload and notification controls below and above API 33. Keep room keepalives and explicit downloads separate from the idle baseline. Backend checks do not establish battery savings or OEM service behavior.
 
+## Low-memory devices
+
+Android uses the smaller artwork budget when the system reports a low-RAM device, the app memory class is at most 128 MiB, or total RAM is at most 2 GiB. Coil can keep up to 15% of the app heap in its memory cache and one quarter of that budget while the app is in the background. The loader allows two parallel bitmap decodes and three asynchronous artwork requests. Animated artwork targets 4 MiB of buffered data. Audio buffering and the selected media quality stay unchanged.
+
+Home loads its first page and playlists together, then fetches the remaining shelves in order. Playback statistics, tracked playlist sync and download cover repair wait for startup and splash release. Service-only launches stop waiting for a window after five seconds. Cover repair waits for 1.5 seconds of connectivity, then checks up to 128 covers per database read. Range downloads use two workers.
+
+### Compare two builds on Android 11
+
+Build each revision with `:androidApp:assembleStandardBenchmark` and the same debug key. Install each in turn with `adb install -r` so both runs use the same test library. The benchmark package has its own settings and downloads. Keep the screen brightness, audio quality, network and queue fixed.
+
+- Compare five cold launches per revision using the median time to the first usable Home screen. Check the startup trace and the time until all shelves finish loading.
+- Compare `adb shell dumpsys meminfo com.metrolist.music.benchmark` in Home, in the expanded player and after locking the screen. Compare `adb shell dumpsys gfxinfo com.metrolist.music.benchmark framestats` after the same scrolls in Search and Library.
+- Play a streamed queue for 30 minutes with the screen locked, then repeat with a downloaded queue offline. Check notification controls, crossfade, queue position, synced lyrics, animated artwork and recovery after reconnecting. Compare time to first audio and track changes with a concurrent download.
+- For an interruption, compare the process ID and service state with `adb shell dumpsys activity exit-info com.metrolist.music.benchmark` and the playback event log. Distinguish process death from an audio focus change, a network stall or a UI restart.
+
 ## Deferred work
 
 Keep credential decryption, file/font validation and large decoding off the main thread. Downloads restore on I/O before queue mutations. Successful storage and tracked-playlist reconciliation use their existing freshness intervals; failures do not advance them.

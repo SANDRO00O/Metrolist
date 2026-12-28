@@ -31,6 +31,11 @@ data class CachedAudioPath(
     val filePath: String,
 )
 
+data class CachedAudioArtwork(
+    val songId: String,
+    val thumbnailUrl: String,
+)
+
 @Dao
 interface CacheDao {
     @Transaction
@@ -346,6 +351,17 @@ interface CacheDao {
     @Transaction
     @Query("SELECT * FROM cached_audio WHERE kind = :kind ORDER BY lastAccessedAt ASC")
     suspend fun cachedAudioByLastAccessed(kind: String): List<CachedAudioEntity>
+
+    @Query(
+        """SELECT songId, thumbnailUrl FROM cached_audio
+           WHERE songId > :afterId AND kind = :kind AND thumbnailUrl IS NOT NULL AND thumbnailUrl != ''
+           ORDER BY songId LIMIT :limit""",
+    )
+    suspend fun cachedArtworkPage(
+        kind: String,
+        afterId: String,
+        limit: Int,
+    ): List<CachedAudioArtwork>
 
     @Query("SELECT COALESCE(SUM(fileSize), 0) FROM cached_audio WHERE kind = :kind")
     suspend fun cachedAudioSize(kind: String): Long
